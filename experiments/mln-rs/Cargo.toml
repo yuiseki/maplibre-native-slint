@@ -9,7 +9,7 @@ publish = false
 default = []
 # Share a wgpu 30 device/queue with Slint 1.19 and render directly into a
 # borrowed wgpu::Texture ring without CPU pixel readback.
-wgpu-zero-copy = ["slint/unstable-wgpu-30", "mln-rs/webgpu"]
+wgpu-zero-copy = ["slint/unstable-wgpu-30", "slint/renderer-femtovg-wgpu", "mln-rs/webgpu"]
 
 [dependencies]
 # Standalone crates.io dependency (no CMake / C++ MapLibre Native build).
