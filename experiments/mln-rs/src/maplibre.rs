@@ -321,7 +321,8 @@ fn install_wgpu_rendering_notifier(
             }
             _ => {}
         }
-    })?;
+    })
+    .map_err(|err| slint::PlatformError::from(format!("set_rendering_notifier failed: {err:?}")))?;
 
     Ok(())
 }

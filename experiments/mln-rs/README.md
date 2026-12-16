@@ -55,25 +55,54 @@ cargo run --release --features wgpu-zero-copy
 MAPLIBRE_STYLE_URL="https://tile.openstreetmap.jp/styles/osm-bright/style.json" \
   cargo run --release
 
-# 4. Run unit tests (no GPU required)
+# 4. Run non-GPU unit/engine tests (works in headless / sandboxed environments)
 cargo test
+cargo test --features wgpu-zero-copy
+
+# 5. Run GPU rendering + Slint Image import integration tests (requires a real GPU adapter)
+cargo test -- --ignored --nocapture
+cargo test --features wgpu-zero-copy -- --ignored --nocapture
 ```
 
 ## Verification Status
 
-**Not yet compiled or GPU-tested.** This prototype was authored in a sandboxed
-environment without access to `~/.cargo/bin` (`rustc` / `cargo`) or a live GPU
-display. Before treating either rendering path as working, run `cargo test` and
-manually verify both `cargo run` and `cargo run --features wgpu-zero-copy` on a
-real GPU (macOS Metal / Linux Vulkan / Windows DX12 or Vulkan), checking:
+**Compiled and headless-tested on `aarch64-apple-darwin` (Rust `1.100.0`); live
+GPU rendering and interactive GUI still require running outside the sandbox.**
 
-- Initial style load, tile streaming, and `MMapAdapter` camera/idle state sync.
-- Pan, cursor-anchored wheel zoom, double-click ease zoom, and `fly-to`
-  animations.
-- Window resize (especially `Map::set_ring` texture reallocation in
-  `wgpu-zero-copy` mode and HiDPI scale factor updates).
-- Clean shutdown (`RenderingTeardown` + `Map::clear_target`) without wgpu
-  validation errors.
-- Note on Slint `1.19.0` vs `1.19.1`: Slint issue #14577 (`require_wgpu_30`
-  fallback regression) was fixed in Slint `1.19.1`; ensure `Cargo.lock` resolves
-  `slint >= 1.19.1` when testing `--features wgpu-zero-copy`.
+Verified in this worktree (`mln-rs v0.0.26`, `slint v1.19.1`, `wgpu v30.0.2`,
+`rustc 1.100.0`):
+
+- `cargo +1.100.0 build` and `cargo +1.100.0 build --features wgpu-zero-copy`
+  both succeed with zero warnings and zero errors.
+- `wgpu v30.0.2` unifies cleanly across `slint v1.19.1` (`unstable-wgpu-30`)
+  and `mln-rs-webgpu v0.0.26` with no duplicate `wgpu` major versions.
+- `cargo +1.100.0 test` and `cargo +1.100.0 test --features wgpu-zero-copy`
+  pass (`2 passed, 0 failed, 1 ignored` each), exercising `mln_rs::context`,
+  targetless `Map` creation, inline style JSON loading, `jump_to`, `set_pitch`
+  clamping, `set_bearing`, `set_zoom`, mouse pan drag, cursor-anchored wheel
+  zoom, and `slint::Image::from_rgba8_premultiplied`.
+- `WGPUSettings::device_required_limits` is explicitly raised from Slint's
+  `downlevel_webgl2_defaults()` (2048px max texture) to `wgpu::Limits::default()`
+  so HiDPI macOS windows and `mln-rs-webgpu` pipelines fit.
+
+Not yet verified in a live GPU environment (the macOS command sandbox hides
+Metal GPU adapters from both `mln-rs-mtl` and `wgpu`):
+
+- Running the ignored GPU integration tests (`cargo +1.100.0 test -- --ignored`
+  and `cargo +1.100.0 test --features wgpu-zero-copy -- --ignored`) to verify
+  real Metal pixel output, `BorrowedRing::webgpu` + `slint::Image::try_from`,
+  and `Map::set_ring` resize reallocation.
+- Interactive window execution (`cargo +1.100.0 run --release` and
+  `cargo +1.100.0 run --release --features wgpu-zero-copy`): live HTTPS tile
+  streaming, visual map output, HiDPI resize, `fly-to` / double-click
+  animations, and clean `RenderingTeardown` shutdown without wgpu validation
+  errors.
+
+### Notes on `mln-rs 0.0.26` API Churn
+
+When compiling against crates.io `mln-rs 0.0.26` vs. upstream `mln-rs` `main`,
+three API differences were observed:
+
+1. `MapOptions` uses `pixel_ratio: f32` in `0.0.26` (renamed to `scale_factor: f64` on `main`).
+2. `CameraDelta` does not have a `discrete` field in `0.0.26` (added on `main`).
+3. `MapEvent::CameraIsChanging` is a unit variant in `0.0.26` (changed to a tuple variant on `main`).

@@ -28,9 +28,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(feature = "wgpu-zero-copy")]
     {
-        use slint::wgpu_30::{WGPUConfiguration, WGPUSettings};
+        use slint::wgpu_30::{WGPUConfiguration, WGPUSettings, wgpu};
+        // Slint defaults to downlevel_webgl2_defaults() (max 2048px textures);
+        // request standard WebGPU limits so HiDPI windows and mln-rs pipelines fit.
+        let mut settings = WGPUSettings::default();
+        settings.device_required_limits = wgpu::Limits::default();
         slint::BackendSelector::new()
-            .require_wgpu_30(WGPUConfiguration::Automatic(WGPUSettings::default()))
+            .require_wgpu_30(WGPUConfiguration::Automatic(settings))
             .select()?;
     }
 

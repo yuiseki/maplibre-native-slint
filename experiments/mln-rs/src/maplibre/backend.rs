@@ -98,7 +98,7 @@ impl MapBackend {
         let mut map = context.create_map(MapOptions {
             map_mode: MapMode::Continuous,
             size: logical_size,
-            scale_factor,
+            pixel_ratio: scale_factor as f32,
             ..Default::default()
         })?;
 
@@ -112,6 +112,33 @@ impl MapBackend {
 
         map.set_style_url(DEFAULT_STYLE_URL);
 
+        Ok(Self {
+            _context: context,
+            map,
+            logical_size,
+            scale_factor,
+            dirty: Arc::new(AtomicBool::new(true)),
+            needs_repaint: true,
+            state_changed: true,
+            style_loaded: false,
+            map_idle: false,
+            dragging: false,
+            last_pointer: None,
+            #[cfg(feature = "wgpu-zero-copy")]
+            wgpu_ring: None,
+        })
+    }
+
+    #[cfg(test)]
+    fn new_detached(width: f32, height: f32, scale_factor: f64) -> Result<Self, mln_rs::Error> {
+        let (logical_size, scale_factor) = sanitize_extent(width, height, scale_factor);
+        let context = mln_rs::context(&ContextOptions::default())?;
+        let map = context.create_map(MapOptions {
+            map_mode: MapMode::Continuous,
+            size: logical_size,
+            pixel_ratio: scale_factor as f32,
+            ..Default::default()
+        })?;
         Ok(Self {
             _context: context,
             map,
@@ -185,6 +212,18 @@ impl MapBackend {
         self.state_changed = true;
         self.map.set_style_url(url);
         self.mark_dirty();
+    }
+
+    #[allow(dead_code)]
+    pub fn load_style_json(&mut self, json: &str) -> Result<(), String> {
+        self.style_loaded = false;
+        self.map_idle = false;
+        self.state_changed = true;
+        self.map
+            .set_style_json(json)
+            .map_err(|err| format!("{err:?}"))?;
+        self.mark_dirty();
+        Ok(())
     }
 
     pub fn jump_to(&mut self, lat: f64, lon: f64, zoom: f64, bearing: f64, pitch: f64) {
@@ -297,7 +336,6 @@ impl MapBackend {
             scale: Some(scale),
             anchor: Some(ScreenCoordinate::new(x, y)),
             phase: GesturePhase::None,
-            discrete: true,
             ..Default::default()
         });
         self.mark_dirty();
@@ -523,7 +561,7 @@ impl MapBackend {
                     self.map_idle = true;
                     self.state_changed = true;
                 }
-                MapEvent::CameraDidChange(_) | MapEvent::CameraIsChanging(_) => {
+                MapEvent::CameraDidChange(_) | MapEvent::CameraIsChanging => {
                     self.state_changed = true;
                 }
                 MapEvent::LoadingFailed(err) => {
@@ -549,6 +587,11 @@ fn allocate_ring_textures(
     physical: MlnSize,
     count: usize,
 ) -> Vec<wgpu::Texture> {
+    let mut usage =
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    if cfg!(test) {
+        usage |= wgpu::TextureUsages::COPY_SRC;
+    }
     (0..count)
         .map(|slot| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -562,8 +605,7 @@ fn allocate_ring_textures(
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: WGPU_TEXTURE_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage,
                 view_formats: &[],
             })
         })
@@ -573,6 +615,12 @@ fn allocate_ring_textures(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn solid_background_style(hex: &str) -> String {
+        format!(
+            r#"{{"version":8,"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{hex}"}}}}]}}"#
+        )
+    }
 
     #[test]
     fn sanitize_extent_handles_zero_and_non_finite_values() {
@@ -588,5 +636,188 @@ mod tests {
             sanitize_extent(640.4, 480.6, 2.0),
             (MlnSize::new(640, 481), 2.0)
         );
+    }
+
+    #[test]
+    fn targetless_map_camera_gestures_and_inline_style_work() {
+        let mut backend = MapBackend::new_detached(800.0, 600.0, 2.0).expect("create detached map");
+        backend
+            .load_style_json(&solid_background_style("#336699"))
+            .expect("load inline style");
+
+        backend.jump_to(35.6812, 139.7671, 12.0, 15.0, 30.0);
+        let cam = backend.camera();
+        assert!((cam.lat - 35.6812).abs() < 1e-3, "lat={}", cam.lat);
+        assert!((cam.lon - 139.7671).abs() < 1e-3, "lon={}", cam.lon);
+        assert!((cam.zoom - 12.0).abs() < 1e-3, "zoom={}", cam.zoom);
+        assert!((cam.bearing - 15.0).abs() < 1e-3, "bearing={}", cam.bearing);
+        assert!((cam.pitch - 30.0).abs() < 1e-3, "pitch={}", cam.pitch);
+
+        backend.set_pitch(90.0);
+        assert!((backend.camera().pitch - 60.0).abs() < 1e-3);
+        backend.set_bearing(-45.0);
+        assert!((backend.camera().bearing - (-45.0)).abs() < 1e-3);
+        backend.set_zoom(10.0);
+        assert!((backend.camera().zoom - 10.0).abs() < 1e-3);
+
+        // Drag gesture should pan the camera center.
+        let before_pan = backend.camera();
+        backend.mouse_pressed(400.0, 300.0);
+        backend.mouse_moved(480.0, 340.0);
+        backend.mouse_released();
+        let after_pan = backend.camera();
+        assert!(
+            (after_pan.lat - before_pan.lat).abs() > 1e-4
+                || (after_pan.lon - before_pan.lon).abs() > 1e-4,
+            "expected pan to move camera: before={before_pan:?}, after={after_pan:?}"
+        );
+
+        // Wheel zoom should increase zoom.
+        let before_zoom = backend.camera().zoom;
+        backend.wheel_zoomed(400.0, 300.0, 120.0);
+        assert!(backend.camera().zoom > before_zoom);
+
+        // Verify Slint SharedPixelBuffer -> Image premultiplied import works headless.
+        let raw = [0x33u8, 0x66, 0x99, 0xff].repeat(4);
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&raw, 2, 2);
+        let img = slint::Image::from_rgba8_premultiplied(buf);
+        assert_eq!((img.size().width, img.size().height), (2, 2));
+    }
+
+    #[cfg(not(feature = "wgpu-zero-copy"))]
+    #[test]
+    #[ignore = "requires a GPU adapter (Metal/Vulkan/WebGPU); run with -- --ignored outside sandbox"]
+    fn offscreen_renders_solid_style_resizes_and_imports_into_slint() {
+        let mut backend = MapBackend::new(64.0, 64.0, 2.0).expect("create offscreen backend");
+        backend
+            .load_style_json(&solid_background_style("#336699"))
+            .expect("load inline style");
+
+        let pixels = backend
+            .tick_offscreen()
+            .expect("render offscreen")
+            .expect("rendered frame");
+        assert_eq!((pixels.size.width, pixels.size.height), (128, 128));
+        let center = ((64 * 128 + 64) * 4) as usize;
+        assert_eq!(&pixels.data[center..center + 4], &[0x33, 0x66, 0x99, 0xff]);
+
+        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+            &pixels.data,
+            pixels.size.width,
+            pixels.size.height,
+        );
+        let image = slint::Image::from_rgba8_premultiplied(buffer);
+        assert_eq!((image.size().width, image.size().height), (128, 128));
+
+        backend.resize(80.0, 48.0, 2.0);
+        let resized = backend
+            .tick_offscreen()
+            .expect("render resized")
+            .expect("resized frame");
+        assert_eq!((resized.size.width, resized.size.height), (160, 96));
+
+        backend.wheel_zoomed(40.0, 24.0, 120.0);
+        assert!(backend.camera().zoom > 0.0);
+    }
+
+    #[cfg(feature = "wgpu-zero-copy")]
+    fn read_wgpu_center_pixel(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+    ) -> [u8; 4] {
+        let width = texture.width();
+        let height = texture.height();
+        let bytes_per_row = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test-readback"),
+            size: u64::from(bytes_per_row * height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("test-copy"),
+        });
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let submission = queue.submit([encoder.finish()]);
+        let slice = buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        });
+        rx.recv().expect("map recv").expect("map ok");
+        let data = slice.get_mapped_range().expect("mapped range");
+        let offset = ((height / 2) * bytes_per_row + (width / 2) * 4) as usize;
+        [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]
+    }
+
+    #[cfg(feature = "wgpu-zero-copy")]
+    #[test]
+    #[ignore = "requires a GPU adapter (Metal/Vulkan/WebGPU); run with -- --ignored outside sandbox"]
+    fn wgpu_borrowed_ring_renders_resizes_and_imports_into_slint() {
+        let webgpu = mln_rs::mln_webgpu::Device::new(None).expect("create wgpu device");
+        let instance = webgpu.instance().expect("wgpu instance").clone();
+        let device = webgpu.device().clone();
+        let queue = webgpu.queue().clone();
+
+        let mut backend = MapBackend::new(64.0, 64.0, 2.0).expect("create backend");
+        backend
+            .attach_wgpu_ring(instance, device.clone(), queue.clone())
+            .expect("attach borrowed wgpu ring");
+        backend
+            .load_style_json(&solid_background_style("#2288cc"))
+            .expect("load inline style");
+
+        let texture = backend
+            .render_wgpu_frame(|| {})
+            .expect("render borrowed frame")
+            .expect("acquired wgpu texture");
+        assert_eq!((texture.width(), texture.height()), (128, 128));
+        assert_eq!(
+            read_wgpu_center_pixel(&device, &queue, &texture),
+            [0x22, 0x88, 0xcc, 0xff]
+        );
+
+        let slint_image = slint::Image::try_from(texture).expect("Slint Image::try_from");
+        assert_eq!((slint_image.size().width, slint_image.size().height), (128, 128));
+        drop(slint_image);
+
+        // Resize via Map::set_ring and render a second frame at new physical dimensions.
+        backend.resize(80.0, 48.0, 2.0);
+        let resized_texture = backend
+            .render_wgpu_frame(|| {})
+            .expect("render resized borrowed frame")
+            .expect("acquired resized wgpu texture");
+        assert_eq!((resized_texture.width(), resized_texture.height()), (160, 96));
+        assert_eq!(
+            read_wgpu_center_pixel(&device, &queue, &resized_texture),
+            [0x22, 0x88, 0xcc, 0xff]
+        );
+        let resized_image =
+            slint::Image::try_from(resized_texture).expect("Slint Image::try_from resized");
+        assert_eq!((resized_image.size().width, resized_image.size().height), (160, 96));
+        drop(resized_image);
+
+        backend.detach_wgpu_ring();
     }
 }
