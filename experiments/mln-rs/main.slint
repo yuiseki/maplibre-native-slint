@@ -1,0 +1,83 @@
+import { Button, VerticalBox, ComboBox, HorizontalBox, Slider } from "std-widgets.slint";
+import { MMapView, MMapAdapter } from "../../src/maplibre.slint";
+
+export { MMapAdapter }
+
+export struct Size {
+    width: length,
+    height: length,
+}
+
+export component MapWindow inherits Window {
+    preferred-width: 800px;
+    preferred-height: 600px;
+
+    out property <Size> map-size: { width: map.width, height: map.height };
+    callback map-size-changed;
+    changed map-size => { map-size-changed(); }
+
+    // Style list shown in the dropdown. Rust prepends MAPLIBRE_STYLE_URL when set.
+    in-out property <[string]> style-urls: [
+        "https://demotiles.maplibre.org/style.json",
+        "https://tile.openstreetmap.jp/styles/osm-bright/style.json",
+    ];
+    property <string> current-style: root.style-urls[0];
+
+    VerticalBox {
+        HorizontalBox {
+            ComboBox {
+                model: root.style-urls;
+                current-index: 0;
+                selected(url) => {
+                    root.current-style = url;
+                }
+            }
+            Button {
+                text: "Paris";
+                clicked => { map.fly-to(48.8566, 2.3522, 10); }
+            }
+            Button {
+                text: "New York";
+                clicked => { map.fly-to(40.7128, -74.0060, 10); }
+            }
+            Button {
+                text: "Tokyo";
+                clicked => { map.fly-to(35.6895, 139.6917, 10); }
+            }
+            Text {
+                text: "Pitch:";
+                vertical-alignment: center;
+            }
+            Slider {
+                minimum: 0;
+                maximum: 100;
+                value: 0;
+                changed value => {
+                    map.set-pitch(self.value / 100 * 60);
+                }
+            }
+            Text {
+                text: "Bearing:";
+                vertical-alignment: center;
+            }
+            Slider {
+                minimum: 0;
+                maximum: 100;
+                value: 0;
+                changed value => {
+                    map.set-bearing(self.value / 100 * 360);
+                }
+            }
+            Text {
+                text: "Zoom: " + round(map.current-zoom);
+                vertical-alignment: center;
+            }
+        }
+        map := MMapView {
+            style-url: root.current-style;
+            center-lat: 0;
+            center-lon: 0;
+            zoom: 1;
+        }
+    }
+}

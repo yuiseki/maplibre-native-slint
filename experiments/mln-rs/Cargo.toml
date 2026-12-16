@@ -1,0 +1,24 @@
+[package]
+name = "maplibre-native-slint-mln-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[features]
+default = []
+# Share a wgpu 30 device/queue with Slint 1.19 and render directly into a
+# borrowed wgpu::Texture ring without CPU pixel readback.
+wgpu-zero-copy = ["slint/unstable-wgpu-30", "mln-rs/webgpu"]
+
+[dependencies]
+# Standalone crates.io dependency (no CMake / C++ MapLibre Native build).
+# For hacking against a sibling local checkout of mln-rs, replace with:
+# mln-rs = { path = "../../../mln-rs" }
+mln-rs = "0.0.26"
+slint = "1.19"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+
+[build-dependencies]
+slint-build = "1.19"
