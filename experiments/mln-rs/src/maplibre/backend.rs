@@ -8,14 +8,13 @@ use mln_rs::mln_engine::camera::{
 };
 use mln_rs::mln_engine::geo::ScreenCoordinate;
 use mln_rs::mln_engine::map::MapEvent;
-use mln_rs::mln_engine::tile::feature::Feature;
 #[cfg(not(feature = "wgpu-zero-copy"))]
 use mln_rs::mln_style::bitmap::PremultipliedImage;
 use mln_rs::mln_style::geo::{LatLng, WrapMode};
 use mln_rs::mln_style::size::Size as MlnSize;
 use mln_rs::{
     Context, ContextOptions, DemandMode, FrameDisposition, LogicalExtent, Map, MapOptions,
-    MapTarget, RenderedQueryGeometry, RenderedQueryOptions,
+    MapTarget,
 };
 
 #[cfg(feature = "wgpu-zero-copy")]
@@ -389,18 +388,6 @@ impl MapBackend {
         self.mark_dirty();
     }
 
-    /// Query rendered features at logical pixel `(x, y)` (parity with `cpp/`).
-    #[allow(dead_code)]
-    pub fn query_rendered_features(
-        &mut self,
-        x: f64,
-        y: f64,
-        layer_ids: Option<Vec<String>>,
-    ) -> Result<Vec<Feature>, mln_rs::Error> {
-        let geometry = RenderedQueryGeometry::Point(ScreenCoordinate::new(x, y));
-        let options = RenderedQueryOptions::new(layer_ids, None);
-        self.map.query_rendered_features(&geometry, &options)
-    }
 
     #[cfg(not(feature = "wgpu-zero-copy"))]
     pub fn tick_offscreen(&mut self) -> Result<Option<PremultipliedImage>, mln_rs::Error> {

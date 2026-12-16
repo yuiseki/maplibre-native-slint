@@ -17,6 +17,7 @@ Everything under [`experiments/`](experiments/) is an experiment. It is not supp
 
 - [`experiments/rust/`](experiments/rust/) reaches MapLibre through `maplibre-native-rs`. It is not a way to build this without C++: the crate builds MapLibre Native from source underneath.
 - [`experiments/ffi/`](experiments/ffi/) explores the experimental C API from `maplibre-native-ffi`.
+- [`experiments/mln-rs/`](experiments/mln-rs/) explores the pure-Rust [`mln-rs`](https://github.com/maplibre/mln-rs) renderer behind `MMapAdapter`, with both offscreen readback and optional `wgpu 30` zero-copy texture sharing (`--features wgpu-zero-copy`).
 
 Use the path this repository supports rather than assembling your own beside it. In particular, do not stand up a GL or EGL context of your own next to the one Slint's renderer owns.
 
@@ -214,6 +215,7 @@ with `file://`, with no local HTTP server in front of them. See
 - [`experiments/`](experiments/) - experiments, not part of the supported path:
   - [`experiments/rust/`](experiments/rust/) - Linux-oriented experimental Rust backend integration
   - [`experiments/ffi/`](experiments/ffi/) - exploration of the experimental C API from `maplibre-native-ffi`
+  - [`experiments/mln-rs/`](experiments/mln-rs/) - pure-Rust `mln-rs` backend experiment (offscreen and `wgpu 30` zero-copy)
 - [`vendor/`](vendor/) - MapLibre Native and other vendored dependencies
 - [`docs/build_guides/`](docs/build_guides/) - platform-specific build guides
 - [`docs/testing.md`](docs/testing.md) - testing instructions

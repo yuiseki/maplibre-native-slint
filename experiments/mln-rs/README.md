@@ -21,9 +21,10 @@ UI contract:
      `Map::set_waker` + `slint::invoke_from_event_loop`.
 
 2. **Optional `--features wgpu-zero-copy` — Shared `wgpu 30` Borrowed Texture Ring (`MapTarget::Borrowed`)**
-   - Uses Slint 1.19's `unstable-wgpu-30` (`BackendSelector::require_wgpu_30`,
+   - Uses Slint 1.19's `unstable-wgpu-30` + `renderer-femtovg-wgpu`
+     (`BackendSelector::require_wgpu_30`,
      `GraphicsAPI::WGPU30 { instance, device, queue }`) together with
-     `mln-rs`'s `webgpu` feature (`wgpu 30.0.1`).
+     `mln-rs`'s `webgpu` feature (unified on `wgpu 30.0.2`).
    - Allocates a 3-slot `wgpu::Texture` ring (`Rgba8Unorm`,
      `RENDER_ATTACHMENT | TEXTURE_BINDING`) on Slint's `wgpu::Device` and
      attaches it via `BorrowedRing::webgpu` + `SyncKind::QueueOrder`.
@@ -66,37 +67,33 @@ cargo test --features wgpu-zero-copy -- --ignored --nocapture
 
 ## Verification Status
 
-**Compiled and headless-tested on `aarch64-apple-darwin` (Rust `1.100.0`); live
-GPU rendering and interactive GUI still require running outside the sandbox.**
+Verified on **macOS Apple Silicon (`aarch64-apple-darwin`, Metal)** with
+`rustc 1.100.0`, `mln-rs v0.0.26`, `slint v1.19.1`, and `wgpu v30.0.2`:
 
-Verified in this worktree (`mln-rs v0.0.26`, `slint v1.19.1`, `wgpu v30.0.2`,
-`rustc 1.100.0`):
+- **Interactive GUI (`ui.run()`)**: Both `cargo +1.100.0 run --release`
+  (Offscreen Metal readback) and
+  `cargo +1.100.0 run --release --features wgpu-zero-copy` (shared `wgpu 30`
+  borrowed ring with `slint/renderer-femtovg-wgpu`) launched and rendered maps
+  interactively on macOS Apple Silicon (UI buttons, zoom in/out, rapid window
+  resizing, and 4K fullscreen).
+- **Builds & crate unification**: Both default and `--features wgpu-zero-copy`
+  compile with zero warnings and unify cleanly on a single `wgpu v30.0.2`.
+- **Headless unit/engine tests**: `cargo +1.100.0 test` and
+  `cargo +1.100.0 test --features wgpu-zero-copy` pass (`2 passed, 0 failed,
+  1 ignored` each), covering `mln_rs::context`, targetless `Map`, inline style
+  JSON loading, `jump_to`, `set_pitch` clamping, `set_bearing`, `set_zoom`,
+  mouse pan drag, cursor-anchored wheel zoom, and
+  `slint::Image::from_rgba8_premultiplied`.
+- **WGPU limits**: `WGPUSettings::device_required_limits` is raised from
+  Slint's `downlevel_webgl2_defaults()` (2048px max texture) to
+  `wgpu::Limits::default()` so HiDPI windows and `mln-rs-webgpu` pipelines fit.
 
-- `cargo +1.100.0 build` and `cargo +1.100.0 build --features wgpu-zero-copy`
-  both succeed with zero warnings and zero errors.
-- `wgpu v30.0.2` unifies cleanly across `slint v1.19.1` (`unstable-wgpu-30`)
-  and `mln-rs-webgpu v0.0.26` with no duplicate `wgpu` major versions.
-- `cargo +1.100.0 test` and `cargo +1.100.0 test --features wgpu-zero-copy`
-  pass (`2 passed, 0 failed, 1 ignored` each), exercising `mln_rs::context`,
-  targetless `Map` creation, inline style JSON loading, `jump_to`, `set_pitch`
-  clamping, `set_bearing`, `set_zoom`, mouse pan drag, cursor-anchored wheel
-  zoom, and `slint::Image::from_rgba8_premultiplied`.
-- `WGPUSettings::device_required_limits` is explicitly raised from Slint's
-  `downlevel_webgl2_defaults()` (2048px max texture) to `wgpu::Limits::default()`
-  so HiDPI macOS windows and `mln-rs-webgpu` pipelines fit.
+Not yet verified:
 
-Not yet verified in a live GPU environment (the macOS command sandbox hides
-Metal GPU adapters from both `mln-rs-mtl` and `wgpu`):
-
-- Running the ignored GPU integration tests (`cargo +1.100.0 test -- --ignored`
-  and `cargo +1.100.0 test --features wgpu-zero-copy -- --ignored`) to verify
-  real Metal pixel output, `BorrowedRing::webgpu` + `slint::Image::try_from`,
-  and `Map::set_ring` resize reallocation.
-- Interactive window execution (`cargo +1.100.0 run --release` and
-  `cargo +1.100.0 run --release --features wgpu-zero-copy`): live HTTPS tile
-  streaming, visual map output, HiDPI resize, `fly-to` / double-click
-  animations, and clean `RenderingTeardown` shutdown without wgpu validation
-  errors.
+- **Linux (Vulkan / OpenGL)** and **Windows (D3D12 / Vulkan)** builds and live
+  rendering.
+- Automated GPU readback tests (`cargo +1.100.0 test -- --ignored` and
+  `cargo +1.100.0 test --features wgpu-zero-copy -- --ignored`).
 
 ### Notes on `mln-rs 0.0.26` API Churn
 
